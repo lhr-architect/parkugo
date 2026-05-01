@@ -12,11 +12,14 @@ using Unity.Netcode;
 namespace OriginTcp
 {
 
-    public class MYServer 
+    public class MYServer
     {
 
         private int port = 8888;
         private bool isThreadRunning;
+        private TcpListener listener;
+        private readonly object imageBufferLock = new object();
+        private readonly object clientsLock = new object();
 
         private List<PackedImg> imageBuffer = new List<PackedImg>();
         public List<PackedImg> IMAGES {  get { return imageBuffer; } }
@@ -25,13 +28,13 @@ namespace OriginTcp
         private Dictionary<string, MYClient> clientTcpMap = new Dictionary<string, MYClient>();
 
 
-        //¹¹ÔìÊ±´«ÈëTcp¶Ë¿Ú
+        //æ„é€ æ—¶ä¼ å…¥Tcpç«¯å£
         public MYServer(int _port) { port = _port; }
 
-        //·şÎñ¶Ë³õÊ¼»¯
+        //æœåŠ¡ç«¯åˆå§‹åŒ–
         public void Init()
         {
-            TcpListener listener = new TcpListener(IPAddress.Any, port);
+            listener = new TcpListener(IPAddress.Any, port);
             listener.Start();
             isThreadRunning = true;
             try
@@ -39,11 +42,14 @@ namespace OriginTcp
                 while (isThreadRunning)
                 {
                     TcpClient client = listener.AcceptTcpClient();
-                   
+
                     MYClient clientInstance = new MYClient(client, this);
-                    
-                    clientsList.Add(clientInstance);
-                    
+
+                    lock (clientsLock)
+                    {
+                        clientsList.Add(clientInstance);
+                    }
+
                 }
             }
             catch (ThreadAbortException e)
@@ -62,27 +68,35 @@ namespace OriginTcp
         }
 
         /// <summary>
-        /// ¹ã²¥£ºÏòËùÓĞ¿Í»§¶Ë·¢ËÍÊı¾İ
+        /// å¹¿æ’­ï¼šå‘æ‰€æœ‰å®¢æˆ·ç«¯å‘é€æ•°æ®
         /// </summary>
         /// <param name="data"></param>
         public void Broadcast(byte[] data)
         {
-            foreach (var key in clientTcpMap.Keys)
+            List<MYClient> clients;
+            lock (clientsLock)
             {
-                clientTcpMap[key].Send(data);
+                clients = new List<MYClient>(clientTcpMap.Values);
+            }
+
+            foreach (var client in clients)
+            {
+                client.Send(data);
             }
 
         }
 
         public void sendTo(string userName, byte[] data)
         {
-            if (clientTcpMap.ContainsKey(userName))
+            MYClient client = null;
+            lock (clientsLock)
             {
-                clientTcpMap[userName].Send(data);
+                clientTcpMap.TryGetValue(userName, out client);
             }
-            else
+
+            if (client != null)
             {
-                
+                client.Send(data);
             }
         }
 
@@ -96,42 +110,111 @@ namespace OriginTcp
 
 
         /// <summary>
-        /// ÔÚ·şÎñÆ÷Êı¾İÖĞÌí¼ÓÒ»¸öPackedImg
+        /// åœ¨æœåŠ¡å™¨æ•°æ®ä¸­æ·»åŠ ä¸€ä¸ªPackedImg
         /// </summary>
         /// <param name="img"></param>
         public void AddImg2buffer(PackedImg img)
         {
-            imageBuffer.Add(img);
+            lock (imageBufferLock)
+            {
+                imageBuffer.Add(img);
+            }
 
+        }
+
+        public bool TryTakeImage(string userName, int pid, out PackedImg image)
+        {
+            lock (imageBufferLock)
+            {
+                for (int i = 0; i < imageBuffer.Count; i++)
+                {
+                    PackedImg candidate = imageBuffer[i];
+                    if (candidate != null && candidate.isImg(userName, pid))
+                    {
+                        imageBuffer.RemoveAt(i);
+                        image = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            image = null;
+            return false;
         }
 
         public bool tryAddNameToClient(string TcpRemoteEndPoiont, string userName)
         {
-            foreach (var client in clientsList)
+            lock (clientsLock)
             {
-                if(client.tcpClient.Client.LocalEndPoint.ToString().Equals(TcpRemoteEndPoiont))
+                if (clientTcpMap.ContainsKey(userName))
                 {
-                    client.userName = userName;
-                    clientTcpMap.Add(userName, client);
-                    clientsList.Remove(client);
                     return true;
                 }
 
+                foreach (var client in clientsList)
+                {
+                    if(client.tcpClient.Client.RemoteEndPoint.ToString().Equals(TcpRemoteEndPoiont))
+                    {
+                        client.userName = userName;
+                        clientTcpMap[userName] = client;
+                        clientsList.Remove(client);
+                        return true;
+                    }
+
+                }
             }
             return false;
+        }
+
+        public void RegisterClient(MYClient client, string userName)
+        {
+            lock (clientsLock)
+            {
+                client.userName = userName;
+                clientTcpMap[userName] = client;
+                clientsList.Remove(client);
+            }
         }
 
 
 
         /// <summary>
-        /// ÒÆ³ı¿Í»§¶Ë
+        /// ç§»é™¤å®¢æˆ·ç«¯
         /// </summary>
         /// <param name="client"></param>
         public void Remove(MYClient client)
         {
-            if (clientsList.Contains(client))
+            lock (clientsLock)
             {
-                clientsList.Remove(client);
+                if (clientsList.Contains(client))
+                {
+                    clientsList.Remove(client);
+                }
+
+                if (!string.IsNullOrEmpty(client.userName) && clientTcpMap.ContainsKey(client.userName))
+                {
+                    clientTcpMap.Remove(client.userName);
+                }
+            }
+        }
+
+        public void Stop()
+        {
+            isThreadRunning = false;
+            listener?.Stop();
+
+            List<MYClient> clientsToClose = new List<MYClient>();
+            lock (clientsLock)
+            {
+                clientsToClose.AddRange(clientsList);
+                clientsToClose.AddRange(clientTcpMap.Values);
+                clientsList.Clear();
+                clientTcpMap.Clear();
+            }
+
+            foreach (var client in clientsToClose)
+            {
+                client.Close();
             }
         }
     }

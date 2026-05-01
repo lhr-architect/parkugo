@@ -19,7 +19,7 @@ public class photoServer : NetworkBehaviour
     private Dictionary<string, Landmark> landmarks;
 
 
-    // 给指定的Landmark添加PackedImg
+    // 缁欐寚瀹氱殑Landmark娣诲姞PackedImg
     public void AddImageToLandmark(string landmarkName, PackedImg packedImg, int UIIndex, PlayerController.Party party)
     {
         if (landmarks.TryGetValue(landmarkName, out Landmark landmark))
@@ -58,7 +58,7 @@ public class photoServer : NetworkBehaviour
         }
     }
 
-    //遍历一遍，把服务器中的照片删了0
+    //閬嶅巻涓�閬嶏紝鎶婃湇鍔″櫒涓殑鐓х墖鍒犱簡0
     public void RemovePhotoAnyWay(string userName, int pid, PlayerController.Party party)
     {
         foreach (var value in landmarks.Values)
@@ -86,8 +86,13 @@ public class photoServer : NetworkBehaviour
         Instance = this;
     }
 
+    void Awake()
+    {
+        Instance = this;
+    }
 
-    [Rpc(SendTo.ClientsAndHost)] 
+
+    [Rpc(SendTo.ClientsAndHost)]
     public void burnImgRpc(string cmdStr)
     {
         if (IsClient)
@@ -104,10 +109,16 @@ public class photoServer : NetworkBehaviour
 
     void Start()
     {
-        //起一个Server
+        if (server != null)
+        {
+            return;
+        }
+
+        //璧蜂竴涓猄erver
         server = new OriginTcp.MYServer(NetworkManager.gameObject.GetComponent<ModeManager>().TcpPort);
 
         serverThread = new Thread(server.Init);
+        serverThread.IsBackground = true;
         serverThread.Start();
 
         landmarks = new Dictionary<string, Landmark>();
@@ -165,7 +176,7 @@ public class photoServer : NetworkBehaviour
                     {
                         //Debug.Log($"server get request from red {userName}");
                         server.sendTo(userName, img.encode2Bytes());
-      
+
                     }
                 }
             }
@@ -191,7 +202,11 @@ public class photoServer : NetworkBehaviour
 
     public override void OnDestroy()
     {
-        serverThread?.Abort();
+        server?.Stop();
+        if (serverThread != null && serverThread.IsAlive)
+        {
+            serverThread.Join(500);
+        }
         base.OnDestroy();
     }
 }

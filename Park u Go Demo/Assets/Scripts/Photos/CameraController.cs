@@ -76,6 +76,11 @@ public class CameraController : MonoBehaviour
         {
 
             WebCamDevice[] devices = WebCamTexture.devices;
+            if (devices.Length == 0)
+            {
+                yield break;
+            }
+
             CameraName = devices[0].name;
 
             pics = new WebCamTexture(CameraName, 0, 0);

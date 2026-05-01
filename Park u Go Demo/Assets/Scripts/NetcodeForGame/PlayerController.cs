@@ -92,7 +92,7 @@ public class PlayerController : NetworkBehaviour
         //����owner����
         if (!IsOwner) return;
 
-        photoClient.Instance.UIManagers.GetComponentInChildren<BigmapUIManagers>().setHealth(now);
+        photoClient.Instance?.UIManagers?.GetComponentInChildren<BigmapUIManagers>()?.setHealth(now);
 
 
     }

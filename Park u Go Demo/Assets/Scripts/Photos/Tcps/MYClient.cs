@@ -6,27 +6,30 @@ using System;
 
 namespace OriginTcp
 {
-    public class MYClient 
+    public class MYClient
     {
         private MYServer server;
         public string userName;
         public TcpClient tcpClient;
         private NetworkStream stream;
+        private Thread readThread;
+        private bool isRunning = true;
 
         /// <summary>
-        /// ¹¹Ôìº¯Êı
+        /// æ„é€ å‡½æ•°
         /// </summary>
         /// <param name="tcpClient"></param>
         /// <param name="server"></param>
         public MYClient(TcpClient tcpClient, MYServer server)
         {
-   
+
             this.server = server;
             this.tcpClient = tcpClient;
             stream = tcpClient.GetStream();
-            //Æô¶¯Ïß³Ì ¶ÁÈ¡Êı¾İ
-            Thread thread = new Thread(ReadImageThread);
-            thread.Start();
+            //å¯åŠ¨çº¿ç¨‹ è¯»å–æ•°æ®
+            readThread = new Thread(ReadImageThread);
+            readThread.IsBackground = true;
+            readThread.Start();
         }
         private void ReadImageThread()
         {
@@ -34,21 +37,32 @@ namespace OriginTcp
             {
                 byte[] buffer = new byte[1024 * 1024];
                 int bytesRead;
-                
-                while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) != 0)
+
+                while (isRunning && (bytesRead = stream.Read(buffer, 0, buffer.Length)) != 0)
                 {
-                        server.AddImg2buffer(PackedImg.decode2Class(buffer));
+                    PackedImg packet = PackedImg.decode2Class(buffer);
+                    if (packet.pid == -1)
+                    {
+                        server.RegisterClient(this, packet.userName);
+                        continue;
+                    }
+
+                    server.AddImg2buffer(packet);
                 }
-      
+
             }
             catch (Exception error)
             {
                 Console.WriteLine(error.ToString());
             }
+            finally
+            {
+                server.Remove(this);
+            }
         }
 
         /// <summary>
-        /// ·¢ËÍÊı¾İ
+        /// å‘é€æ•°æ®
         /// </summary>
         /// <param name="data"></param>
         public void Send(byte[] data)
@@ -61,6 +75,17 @@ namespace OriginTcp
         {
             byte[] buffer =  Encoding.Default.GetBytes(str);
             stream.Write(buffer, 0, buffer.Length);
+        }
+
+        public void Close()
+        {
+            isRunning = false;
+            stream?.Close();
+            tcpClient?.Close();
+            if (readThread != null && readThread.IsAlive)
+            {
+                readThread.Join(200);
+            }
         }
     }
 }
