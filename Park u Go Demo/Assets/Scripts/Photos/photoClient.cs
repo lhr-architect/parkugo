@@ -12,7 +12,7 @@ using HelloWorld;
 
 
 public class photoClient : NetworkBehaviour{
-    
+
     static public photoClient Instance { get; set; }
     public string LastHitLandmarkName { get; set; }
     public Landmark LastHitLandmark { get; set; }
@@ -29,15 +29,22 @@ public class photoClient : NetworkBehaviour{
     private NetworkStream stream;
     public Command cmd { get; private set; }
 
-    //½«Server¸øµÄÊı¾İ´æ¶ÓÁĞ ÒÀ´ÎÈ¡³ö
+    //å°†Serverç»™çš„æ•°æ®å­˜é˜Ÿåˆ— ä¾æ¬¡å–å‡º
     private Queue<PackedImg> ImgBuffer = new Queue<PackedImg>();
+    private readonly object imgBufferLock = new object();
 
-    private bool isConnected;
+    private volatile bool isConnected;
+    public bool IsTcpConnected => isConnected;
+    private volatile bool isTcpNameRegistered;
+    public bool IsTcpNameRegistered => isTcpNameRegistered;
 
     public void clearQueue()
     {
         cmd = null;
-        ImgBuffer.Clear();
+        lock (imgBufferLock)
+        {
+            ImgBuffer.Clear();
+        }
     }
 
     public void Start()
@@ -48,7 +55,7 @@ public class photoClient : NetworkBehaviour{
 
     public override void OnNetworkSpawn()
     {
-        
+
         base.OnNetworkSpawn();
 
         ipAddress = NetworkManager.Singleton.gameObject.GetComponent<ModeManager>().serverIP;
@@ -61,21 +68,25 @@ public class photoClient : NetworkBehaviour{
         if (IsClient)
         {
             UsernameGlobal = userName;
+            isTcpNameRegistered = false;
             StartCoroutine(ConnectServer());
         }
     }
 
     private void Update()
     {
-        print($"Client connection state: {isConnected}");
-        if (ImgBuffer.Count > 0)
+        PackedImg img = null;
+        lock (imgBufferLock)
         {
-            //Debug.LogWarning(UsernameGlobal + "receivephoto");
-            if (cmd != null)
+            if (ImgBuffer.Count > 0)
             {
-                PackedImg u = ImgBuffer.Dequeue();
-                UIManagers.GetComponentInChildren<LandmarkUIManager>().SaveImg(u, cmd);
+                img = ImgBuffer.Dequeue();
             }
+        }
+
+        if (img != null && cmd != null)
+        {
+            UIManagers.GetComponentInChildren<LandmarkUIManager>().SaveImg(img, cmd);
         }
     }
 
@@ -83,9 +94,9 @@ public class photoClient : NetworkBehaviour{
     public void GetPhotoRpc(string LmName, string RequestUserName, PlayerController.Party party)
     {
         if (IsServer)
-        {   
+        {
             //Debug.Log(UsernameGlobal);
-            // µ÷ÓÃMyServerÀàµÄ·¢ËÍÕÕÆ¬·½·¨
+            // è°ƒç”¨MyServerç±»çš„å‘é€ç…§ç‰‡æ–¹æ³•
             photoServer.Instance.GetAllPhoto(LmName, RequestUserName, party);
         }
     }
@@ -109,20 +120,14 @@ public class photoClient : NetworkBehaviour{
 
         while (notFound && cnt < 20)
         {
-            // Ñ­»·ÕÒµ±Ç°µÄimg
-            foreach (var img in photoServer.Instance.server.IMAGES)
+            // å¾ªç¯æ‰¾å½“å‰çš„img
+            if (photoServer.Instance.server.TryTakeImage(userName, pid, out PackedImg img))
             {
-                if(img == null) continue;
-                if (img.isImg(userName, pid))
-                {
-                    photoServer.Instance.AddImageToLandmark(LmName, img, UIPosition, party);
-                    photoServer.Instance.server.IMAGES.Remove(img);
-
-                    notFound = false;
-                    break;
-                }
-                
+                photoServer.Instance.AddImageToLandmark(LmName, img, UIPosition, party);
+                notFound = false;
+                break;
             }
+
             cnt++;
             if (!notFound)
             {
@@ -165,7 +170,7 @@ public class photoClient : NetworkBehaviour{
         }
     }
 
-    //ÔÚº¯ÊıÖĞ´«²Î£¬ServerĞŞ¸Ä£¬ClientÊ¹ÓÃ
+    //åœ¨å‡½æ•°ä¸­ä¼ å‚ï¼ŒServerä¿®æ”¹ï¼ŒClientä½¿ç”¨
     [Rpc(SendTo.Server)]
     public void GetImgUIPositionRpc(string userName, string cmdStr, string LmName, PlayerController.Party party)
     {
@@ -173,14 +178,14 @@ public class photoClient : NetworkBehaviour{
         {
             Command cmd = new Command();
             cmdStr  = cmd.ToJsonSelective(photoServer.Instance.GetLandmark(LmName), party);
-      
+
             //Debug.Log(cmdStr);
 
             GetCommandClientRpc(userName, cmdStr);
 
             //Debug.Log($"Server to Find Landmark {LmName}  " + cmdStr);
         }
-        // ÕâÀïµ÷ÓÃ¿Í»§¶ËµÄ·½·¨
+        // è¿™é‡Œè°ƒç”¨å®¢æˆ·ç«¯çš„æ–¹æ³•
     }
 
     [Rpc(SendTo.ClientsAndHost)]
@@ -188,11 +193,11 @@ public class photoClient : NetworkBehaviour{
     {
         if (IsClient)
         {
-           
+
             if (userName != UsernameGlobal) return;
 
             cmd = Command.FromJson(cmdString);
-            // ¿Í»§¶Ë½ÓÊÕµ½·şÎñÆ÷·µ»ØµÄ×Ö·û´®
+            // å®¢æˆ·ç«¯æ¥æ”¶åˆ°æœåŠ¡å™¨è¿”å›çš„å­—ç¬¦ä¸²
             Debug.Log($"Client received modified string: {cmdString}");
         }
     }
@@ -219,52 +224,86 @@ public class photoClient : NetworkBehaviour{
 
             if (IsAddSucceeded)
             {
-                UIManagers.GetComponentInChildren<CameraPage2UIManager>().changePage();
-                Debug.Log($"³É¹¦Á¬ÈëÁË {UsernameGlobal} sb");
+                isTcpNameRegistered = true;
+                UIManagers?.GetComponentInChildren<CameraPage2UIManager>()?.changePage();
+                Debug.Log($"TCP photo client registered: {UsernameGlobal}");
             }
-            //failure ÖØĞÂÈ¡Ãû
+            //failure é‡æ–°å–å
             else
             {
-                Debug.Log("¹ö»ØÈ¥ÖØĞÂÈ¡Ãû sb");
+                Debug.Log($"TCP photo client registration pending: {UsernameGlobal}");
             }
         }
     }
 
 
-    //Á¬½ÓÏß³Ì
+    //è¿æ¥çº¿ç¨‹
     IEnumerator ConnectServer()
     {
         tcpClient = new TcpClient();
 
         tcpClient.BeginConnect(ipAddress, port, ConnectThreadCallBack, tcpClient);
 
-        yield return new WaitUntil(() =>  isConnected);
-        
-        //µÈ´ı¿Í»§¶ËÁ¬½Óºó£¬È¥ÕÒTcpClient°ó¶¨userName
-        tryAddNameToClientRpc(tcpClient.Client.RemoteEndPoint.ToString(), UsernameGlobal);
+        float startTime = Time.time;
+        yield return new WaitUntil(() => isConnected || Time.time - startTime > 10f);
 
+        if (!isConnected)
+        {
+            Debug.LogWarning($"TCP photo client connect timeout: {ipAddress}:{port}");
+            yield break;
+        }
+
+        SendTcpHandshake();
+        StartCoroutine(RegisterTcpNameCoroutine());
+
+    }
+
+    private void SendTcpHandshake()
+    {
+        PackedImg handshake = new PackedImg(UsernameGlobal, new byte[0], 0, 0, -1, 0f, 0f);
+        SendImg2Server(handshake);
+    }
+
+    private IEnumerator RegisterTcpNameCoroutine()
+    {
+        for (int i = 0; i < 20 && isConnected && !isTcpNameRegistered; i++)
+        {
+            tryAddNameToClientRpc(tcpClient.Client.LocalEndPoint.ToString(), UsernameGlobal);
+            yield return new WaitForSeconds(0.5f);
+        }
+
+        if (!isTcpNameRegistered)
+        {
+            Debug.LogWarning($"TCP photo client registration timeout: {UsernameGlobal}");
+        }
     }
 
 
     private void ConnectThreadCallBack(IAsyncResult result)
     {
-        tcpClient = result.AsyncState as TcpClient;
-        if (tcpClient.Connected)
+        try
         {
+            tcpClient = result.AsyncState as TcpClient;
             tcpClient.EndConnect(result);
             stream = tcpClient.GetStream();
 
             isConnected = true;
 
-            //½«userNameºÍTc¹ØÁª
+            //å°†userNameå’ŒTcå…³è”
 
-            //È·ÈÏÁ¬½Óµ½serverºó£¬ÆğÒ»¸öÏß³Ì´¦Àí¶ÁÈë
+            //ç¡®è®¤è¿æ¥åˆ°serveråï¼Œèµ·ä¸€ä¸ªçº¿ç¨‹å¤„ç†è¯»å…¥
             readDataThread = new Thread(ReadDataThread);
+            readDataThread.IsBackground = true;
             readDataThread.Start();
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"TCP photo client connect failed: {e.Message}");
+            isConnected = false;
         }
     }
 
-    //¶ÁÈ¡Êı¾İÏß³Ì
+    //è¯»å–æ•°æ®çº¿ç¨‹
     private void ReadDataThread()
     {
         try
@@ -273,7 +312,10 @@ public class photoClient : NetworkBehaviour{
             int bytesRead;
             while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) != 0)
             {
-                ImgBuffer.Enqueue(PackedImg.decode2Class(buffer));
+                lock (imgBufferLock)
+                {
+                    ImgBuffer.Enqueue(PackedImg.decode2Class(buffer));
+                }
 
             }
         }
@@ -282,7 +324,7 @@ public class photoClient : NetworkBehaviour{
             print(e.Message);
         }
     }
-    
+
     public void SendImg2Server(PackedImg u)
     {
         byte[] buffer = u.encode2Bytes();
@@ -292,10 +334,13 @@ public class photoClient : NetworkBehaviour{
 
     public override void OnDestroy()
     {
-        
+        isConnected = false;
         stream?.Close();
         tcpClient?.Close();
-        readDataThread?.Abort();
+        if (readDataThread != null && readDataThread.IsAlive)
+        {
+            readDataThread.Join(200);
+        }
 
         base.OnDestroy();
     }

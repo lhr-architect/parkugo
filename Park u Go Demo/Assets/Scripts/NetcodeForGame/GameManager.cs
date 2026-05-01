@@ -91,7 +91,8 @@ public class GameManager : NetworkBehaviour
     [Rpc(SendTo.ClientsAndHost)]
     public void randWorldTopicCallBackRpc()
     {
-        if(photoClient.Instance.UIManagers.GetComponentInChildren<SettingPartyUIManager>().panel.activeSelf)
+        var settingParty = photoClient.Instance?.UIManagers?.GetComponentInChildren<SettingPartyUIManager>();
+        if(settingParty != null && settingParty.panel.activeSelf)
         {
             //photoClient.Instance.UIManagers.GetComponentInChildren<SettingPartyUIManager>().refreshUi();
         }
@@ -130,7 +131,7 @@ public class GameManager : NetworkBehaviour
     [Rpc(SendTo.Server)]
     public void settleHeroRpc(string userName, PlayerController.Party party, PlayerController.Hero hero)
     {
-        //ÕâÀï½øÈëÓÎÏ·ÁË
+        //è¿™é‡Œè¿›å…¥æ¸¸æˆäº†
         if (!IsServer) return;
         if (party == Party.RED)
         {
@@ -148,6 +149,7 @@ public class GameManager : NetworkBehaviour
                 redSureCnt.Value++;
 
                 setPlayerIcon(redPlayers[userName].clientId, party, hero);
+                Debug.Log($"SIM_SERVER settleHero user={userName} party={party} hero={hero} redSure={redSureCnt.Value} blueSure={blueSureCnt.Value}");
             }
             else
             {
@@ -169,6 +171,7 @@ public class GameManager : NetworkBehaviour
                 blueSureCnt.Value++;
 
                 setPlayerIcon(bluePlayers[userName].clientId, party, hero);
+                Debug.Log($"SIM_SERVER settleHero user={userName} party={party} hero={hero} redSure={redSureCnt.Value} blueSure={blueSureCnt.Value}");
             }
             else
             {
@@ -257,6 +260,7 @@ public class GameManager : NetworkBehaviour
 
                 redPartyCnt.Value++;
                 redPlayers.Add(userName, info);
+                Debug.Log($"SIM_SERVER addUser user={userName} party={party} clientId={uid} red={redPartyCnt.Value} blue={bluePartyCnt.Value}");
 
             }
             else
@@ -277,6 +281,7 @@ public class GameManager : NetworkBehaviour
                 };
                 bluePartyCnt.Value++;
                 bluePlayers.Add(userName, info);
+                Debug.Log($"SIM_SERVER addUser user={userName} party={party} clientId={uid} red={redPartyCnt.Value} blue={bluePartyCnt.Value}");
             }
             else
             {
@@ -319,7 +324,7 @@ public class GameManager : NetworkBehaviour
         {
             string str = LitJson.JsonMapper.ToJson(bluePlayers);
             requestAttackTargetsCallBackRpc(requestUser, str);
-            //ÄÃËùÓĞÀ¶µÄ
+            //æ‹¿æ‰€æœ‰è“çš„
         }
         else
         {
@@ -332,11 +337,11 @@ public class GameManager : NetworkBehaviour
     public void requestAttackTargetsCallBackRpc(string requestUser, string mapstr)
     {
         if(!IsClient) return;
-        //·ÇÇë±ğÀí
+        //éè¯·åˆ«ç†
         if (NetworkManager.LocalClient.PlayerObject.GetComponent<PlayerController>().playerinfo.userName != requestUser) return;
 
         //Debug.LogWarning(mapstr);
-        photoClient.Instance?.UIManagers.GetComponentInChildren<GamingAttackUIManager>().fillAttackTarget(mapstr);
+        photoClient.Instance?.UIManagers?.GetComponentInChildren<GamingAttackUIManager>()?.fillAttackTarget(mapstr);
 
     }
 
@@ -353,13 +358,13 @@ public class GameManager : NetworkBehaviour
         }
     }
 
-    //¹ã²¥ËùÓĞÈËË¢ĞÂLobby
+    //å¹¿æ’­æ‰€æœ‰äººåˆ·æ–°Lobby
     [Rpc(SendTo.ClientsAndHost)]
     public void sendLobbyDataRpc(string redstr, string bluestr)
     {
         if(IsClient)
         {
-            photoClient.Instance.UIManagers.GetComponentInChildren<LobbyUIManager>().freshLobby(redstr, bluestr);
+            photoClient.Instance?.UIManagers?.GetComponentInChildren<LobbyUIManager>()?.freshLobby(redstr, bluestr);
         }
     }
 
@@ -375,13 +380,13 @@ public class GameManager : NetworkBehaviour
         }
     }
 
-    //¹ã²¥ËùÓĞÈËË¢ĞÂLobby
+    //å¹¿æ’­æ‰€æœ‰äººåˆ·æ–°Lobby
     [Rpc(SendTo.ClientsAndHost)]
     public void sendSidebarDataRpc(string redstr, string bluestr)
     {
         if (IsClient)
         {
-            photoClient.Instance.UIManagers.GetComponentInChildren<LobbyUIManager>().freshLobby(redstr, bluestr);
+            photoClient.Instance?.UIManagers?.GetComponentInChildren<LobbyUIManager>()?.freshLobby(redstr, bluestr);
         }
     }
 
@@ -392,46 +397,60 @@ public class GameManager : NetworkBehaviour
     [Rpc(SendTo.Server)]
     public void AddHurtEventRpc(Party killerParty, string killerName, Party deadParty, string deadName)
     {
-        string evtStr = $"{killerParty} {killerName} »÷ÖĞ {deadParty} {deadName}";
+        string evtStr = $"{killerParty} {killerName} å‡»ä¸­ {deadParty} {deadName}";
         eventList.Add(evtStr);
 
-        //To do ¿ÛÑªRpc
+        //To do æ‰£è¡€Rpc
         ulong cid;
         if (deadParty == Party.RED)
         {
-            cid = redPlayers[deadName].clientId;
+            if (!redPlayers.TryGetValue(deadName, out PlayerInfo deadInfo))
+            {
+                Debug.LogWarning($"SIM_SERVER hurt ignored: target not found user={deadName} party={deadParty}");
+                return;
+            }
+
+            cid = deadInfo.clientId;
             if (NetworkManager.Singleton.ConnectedClients.TryGetValue(cid, out var client))
             {
-                //´òµ½»îÈËÉíÉÏÁË
+                //æ‰“åˆ°æ´»äººèº«ä¸Šäº†
                 if (client.PlayerObject.GetComponent<PlayerController>().health.Value > 0)
                 {
                     blueSummary.Value += 1;
                     client.PlayerObject.GetComponent<PlayerController>().health.Value--;
+                    Debug.Log($"SIM_SERVER hurt killer={killerName} dead={deadName} deadParty={deadParty} health={client.PlayerObject.GetComponent<PlayerController>().health.Value} redScore={redSummary.Value} blueScore={blueSummary.Value}");
                 }
 
             }
         }
         else
         {
-            cid = bluePlayers[deadName].clientId;
+            if (!bluePlayers.TryGetValue(deadName, out PlayerInfo deadInfo))
+            {
+                Debug.LogWarning($"SIM_SERVER hurt ignored: target not found user={deadName} party={deadParty}");
+                return;
+            }
+
+            cid = deadInfo.clientId;
             if (NetworkManager.Singleton.ConnectedClients.TryGetValue(cid, out var client))
             {
                 if (client.PlayerObject.GetComponent<PlayerController>().health.Value > 0)
                 {
                     redSummary.Value += 1;
                     client.PlayerObject.GetComponent<PlayerController>().health.Value--;
+                    Debug.Log($"SIM_SERVER hurt killer={killerName} dead={deadName} deadParty={deadParty} health={client.PlayerObject.GetComponent<PlayerController>().health.Value} redScore={redSummary.Value} blueScore={blueSummary.Value}");
                 }
 
             }
         }
-        //To do EvtÏÔÊ¾»Øµ÷
+        //To do Evtæ˜¾ç¤ºå›è°ƒ
         EventShowCallBackRpc(evtStr, DateTime.Now.ToString());
     }
 
     [Rpc(SendTo.Server)]
     public void AddDeathEventRpc(Party deadParty, string deadName)
     {
-        string evtStr = $"{deadParty} ÕóÍö {deadName}";
+        string evtStr = $"{deadParty} é˜µäº¡ {deadName}";
         eventList.Add(evtStr);
 
         if (deadParty == Party.RED)
@@ -443,7 +462,7 @@ public class GameManager : NetworkBehaviour
             redSummary.Value += 2;
         }
 
-        //To do EvtÏÔÊ¾»Øµ÷
+        //To do Evtæ˜¾ç¤ºå›è°ƒ
         EventShowCallBackRpc(evtStr, DateTime.Now.ToString());
     }
 
@@ -452,7 +471,7 @@ public class GameManager : NetworkBehaviour
     public void EventShowCallBackRpc(string EvtStr,string time)
     {
         if(!IsClient) { return; }
-        photoClient.Instance.UIManagers.GetComponentInChildren<BigmapUIManagers>().addBoardcastMsg(EvtStr, time);
+        photoClient.Instance?.UIManagers?.GetComponentInChildren<BigmapUIManagers>()?.addBoardcastMsg(EvtStr, time);
     }
 
 

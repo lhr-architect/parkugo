@@ -5587,7 +5587,7 @@ MonoBehaviour:
   c_camManager: {fileID: 1813457715}
   s_camManager: {fileID: 1132882977}
   UIManagers: {fileID: 1841897377}
-  serverIP: 192.168.89.24
+  serverIP: 13.60.201.117
   TcpPort: 8888
 --- !u!1 &344708199
 GameObject:
